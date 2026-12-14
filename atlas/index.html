@@ -1,0 +1,29 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-src 'self' blob:; connect-src https://bowuuimtsgeelgmhsdgu.supabase.co; base-uri 'none'; form-action 'none'"><title>Atlas · Acceso privado</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#10273a;color:#142738;font:15px system-ui}main{display:grid;place-items:center;min-height:100dvh;padding:20px}form{background:white;width:min(100%,390px);padding:32px;border-radius:20px}h1{margin:0;letter-spacing:-1px}b{color:#078374}p{color:#526877;line-height:1.5}input,button{font:inherit;padding:13px;border-radius:9px;border:1px solid #c6d0d5;width:100%;margin:6px 0 18px}button{cursor:pointer;background:#076d62;color:white;border:none}button:disabled{opacity:.6}iframe{display:block;border:none;width:100%;height:calc(100dvh - 40px)}header{height:40px;color:white;display:flex;align-items:center;justify-content:space-between;padding:0 12px;font-size:12px}header button{margin:0;width:auto;padding:5px 10px}small{color:#973d30}</style>
+<main><form id="login"><h1><b>◩</b> Atlas</h1><p>Acceso privado a tu cartera con tu cuenta de Supabase.</p><label>Correo<input id="mail" type="email" autocomplete="username" required></label><label>Contraseña<input id="pass" type="password" autocomplete="current-password" required></label><button>Iniciar sesión</button><small role="alert"></small></form></main>
+<script>
+const base='https://bowuuimtsgeelgmhsdgu.supabase.co',apikey='sb_publishable_ay0-wCWuBp77QtE9-v2e7Q_KILYPJP7',form=document.querySelector('form');
+if(self!==top)form.remove();
+form.onsubmit=async e=>{
+ e.preventDefault();let b=form.querySelector('button'),msg=form.querySelector('small');b.disabled=true;msg.textContent='Comprobando acceso…';
+ try{
+ let r=await fetch(base+'/auth/v1/token?grant_type=password',{method:'POST',redirect:'error',headers:{apikey,'Content-Type':'application/json'},body:JSON.stringify({email:form.querySelector('#mail').value.trim(),password:form.querySelector('#pass').value})});
+ form.querySelector('#pass').value='';if(!r.ok)throw Error();
+ let {access_token}=await r.json();if(!access_token)throw Error();
+ const headers={apikey,Authorization:'Bearer '+access_token};
+ let res=await fetch(base+'/rest/v1/atlas_private_builds?select=payload,digest,published_at',{headers,cache:'no-store',redirect:'error'});
+ if(!res.ok)throw Error();
+ const [row]=await res.json();if(!row)throw Error();
+ const bytes=Uint8Array.from(atob(row.payload),c=>c.charCodeAt(0));
+ const buf=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+ const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buf)),x=>x.toString(16).padStart(2,'0')).join('');
+ if(hash!==row.digest)throw Error();
+ const frame=document.createElement('iframe');frame.sandbox='allow-scripts allow-downloads allow-modals';frame.title='Cartera privada';frame.srcdoc=new TextDecoder().decode(buf);
+ const bar=document.createElement('header');bar.textContent='Solo consulta · Sesión de 30 min';
+ const exit=document.createElement('button');exit.textContent='Salir';bar.append(exit);
+ const closeSession=()=>{document.body.replaceChildren();fetch(base+'/auth/v1/logout?scope=local',{method:'POST',headers,keepalive:true}).catch(()=>{});location.replace(location.pathname)};
+ exit.onclick=closeSession;setTimeout(closeSession,1800000);document.body.replaceChildren(bar,frame);
+ window.addEventListener('pagehide',()=>document.body.replaceChildren());window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+ }catch{msg.textContent='No se pudo abrir Atlas. Comprueba tu cuenta, contraseña y conexión.';b.disabled=false}
+};
+</script></html>
