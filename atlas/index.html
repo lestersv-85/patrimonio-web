@@ -11,19 +11,63 @@ form.onsubmit=async e=>{
  form.querySelector('#pass').value='';if(!r.ok)throw Error();
  let {access_token}=await r.json();if(!access_token)throw Error();
  const headers={apikey,Authorization:'Bearer '+access_token};
- let res=await fetch(base+'/rest/v1/atlas_private_builds?select=payload,digest,published_at',{headers,cache:'no-store',redirect:'error'});
- if(!res.ok)throw Error();
- const [row]=await res.json();if(!row)throw Error();
- const bytes=Uint8Array.from(atob(row.payload),c=>c.charCodeAt(0));
- const buf=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
- const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buf)),x=>x.toString(16).padStart(2,'0')).join('');
- if(hash!==row.digest)throw Error();
- const frame=document.createElement('iframe');frame.sandbox='allow-scripts allow-downloads allow-modals';frame.title='Cartera privada';frame.srcdoc=new TextDecoder().decode(buf);
+ const builds=base+'/rest/v1/atlas_private_builds?select=';
+ const read=async fields=>{
+  const res=await fetch(builds+fields,{headers,cache:'no-store',redirect:'error'});
+  if(!res.ok)throw Error();
+  const rows=await res.json();
+  if(rows.length!==1||!rows[0].digest)throw Error();
+  return rows[0];
+ };
+ async function verifiedBuild(){
+  const row=await read('payload,digest');
+  const bytes=Uint8Array.from(atob(row.payload),c=>c.charCodeAt(0));
+  const buf=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buf)),x=>x.toString(16).padStart(2,'0')).join('');
+  if(hash!==row.digest)throw Error();
+  return {digest:hash,html:new TextDecoder().decode(buf)};
+ }
+ const initial=await verifiedBuild();
+ const frame=document.createElement('iframe');frame.sandbox='allow-scripts allow-downloads allow-modals';frame.title='Cartera privada';frame.srcdoc=initial.html;
+ let current=initial.digest,checking=false,closed=false;
+ const expires=Date.now()+1800000;
  const bar=document.createElement('header');bar.textContent='Solo consulta · Sesión de 30 min';
  const exit=document.createElement('button');exit.textContent='Salir';bar.append(exit);
- const closeSession=()=>{document.body.replaceChildren();fetch(base+'/auth/v1/logout?scope=local',{method:'POST',headers,keepalive:true}).catch(()=>{});location.replace(location.pathname)};
- exit.onclick=closeSession;setTimeout(closeSession,1800000);document.body.replaceChildren(bar,frame);
- window.addEventListener('pagehide',()=>document.body.replaceChildren());window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+ // Ask the sandbox whether it is safe to refresh. Never send it credentials.
+ function viewIfReady(){
+  return new Promise(resolve=>{
+   const {port1,port2}=new MessageChannel();
+   const finish=view=>{clearTimeout(timeout);port1.close();resolve(view)};
+   const timeout=setTimeout(()=>finish(null),1500);
+   port1.onmessage=e=>finish(e.data);
+   frame.contentWindow.postMessage({type:'atlas:prepare'},'*',[port2]);
+  });
+ }
+ async function refresh(){
+  if(closed||checking||document.hidden)return;
+  if(Date.now()>=expires)return closeSession();
+  checking=true;
+  try{
+   if((await read('digest')).digest===current||closed||!await viewIfReady())return;
+   const next=await verifiedBuild();
+   if(closed||next.digest===current||document.hidden)return;
+   const view=await viewIfReady();
+   if(closed||!view||document.hidden||Date.now()>=expires)return;
+   frame.addEventListener('load',()=>{
+    if(!closed)frame.contentWindow.postMessage({type:'atlas:restore',view},'*');
+   },{once:true});
+   frame.srcdoc=next.html;
+   current=next.digest;
+  }catch{
+   // Leave the verified view in place and retry on the next tick.
+  }finally{checking=false}
+ }
+ const stop=()=>{closed=true;clearInterval(timer);clearTimeout(expiry);document.removeEventListener('visibilitychange',refresh);document.body.replaceChildren()};
+ const closeSession=()=>{if(closed)return;stop();fetch(base+'/auth/v1/logout?scope=local',{method:'POST',headers,keepalive:true}).catch(()=>{});location.replace(location.pathname)};
+ const timer=setInterval(refresh,30000),expiry=setTimeout(closeSession,1800000);
+ exit.onclick=closeSession;document.body.replaceChildren(bar,frame);
+ document.addEventListener('visibilitychange',refresh);
+ window.addEventListener('pagehide',stop);window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
  }catch{msg.textContent='No se pudo abrir Atlas. Comprueba tu cuenta, contraseña y conexión.';b.disabled=false}
 };
 </script></html>
