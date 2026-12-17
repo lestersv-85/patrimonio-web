@@ -1,5 +1,5 @@
 <!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-src 'self' blob:; connect-src https://bowuuimtsgeelgmhsdgu.supabase.co; base-uri 'none'; form-action 'none'"><title>Atlas · Acceso privado</title>
-<style>*{box-sizing:border-box}body{margin:0;background:#10273a;color:#142738;font:15px system-ui}main{display:grid;place-items:center;min-height:100dvh;padding:20px}form{background:white;width:min(100%,390px);padding:32px;border-radius:20px}h1{margin:0;letter-spacing:-1px}b{color:#078374}p{color:#526877;line-height:1.5}input,button{font:inherit;padding:13px;border-radius:9px;border:1px solid #c6d0d5;width:100%;margin:6px 0 18px}button{cursor:pointer;background:#076d62;color:white;border:none}button:disabled{opacity:.6}iframe{display:block;border:none;width:100%;height:calc(100dvh - 40px)}header{height:40px;color:white;display:flex;align-items:center;justify-content:space-between;padding:0 12px;font-size:12px}header button{margin:0;width:auto;padding:5px 10px}small{color:#973d30}</style>
+<style>*{box-sizing:border-box}body{margin:0;background:#10273a;color:#142738;font:15px system-ui}main{display:grid;place-items:center;min-height:100dvh;padding:20px}form{background:white;width:min(100%,390px);padding:32px;border-radius:20px}h1{margin:0;letter-spacing:-1px}b{color:#078374}p{color:#526877;line-height:1.5}input,button{font:inherit;padding:13px;border-radius:9px;border:1px solid #c6d0d5;width:100%;margin:6px 0 18px}button{cursor:pointer;background:#076d62;color:white;border:none}button:disabled{opacity:.6}iframe{display:block;border:none;width:100%;height:calc(100dvh - 40px)}header{height:40px;color:white;display:flex;align-items:center;justify-content:space-between;padding:0 12px;font-size:12px}header{gap:6px}header span{flex:1;line-height:1.1}header button{margin:0;width:auto;padding:5px 10px}small{color:#973d30}</style>
 <main><form id="login"><h1><b>◩</b> Atlas</h1><p>Acceso privado a tu cartera con tu cuenta de Supabase.</p><label>Correo<input id="mail" type="email" autocomplete="username" required></label><label>Contraseña<input id="pass" type="password" autocomplete="current-password" required></label><button>Iniciar sesión</button><small role="alert"></small></form></main>
 <script>
 const base='https://bowuuimtsgeelgmhsdgu.supabase.co',apikey='sb_publishable_ay0-wCWuBp77QtE9-v2e7Q_KILYPJP7',form=document.querySelector('form');
@@ -31,7 +31,10 @@ form.onsubmit=async e=>{
  const frame=document.createElement('iframe');frame.sandbox='allow-scripts allow-downloads allow-modals';frame.title='Cartera privada';frame.srcdoc=initial.html;
  let current=initial.digest,checking=false,closed=false;
  const expires=Date.now()+1800000;
- const bar=document.createElement('header');bar.textContent='Solo consulta · Sesión de 30 min';
+ const bar=document.createElement('header');const status=document.createElement('span'),sync=document.createElement('button');
+ status.setAttribute('role','status');status.textContent='Sesión de 30 min · '+current.slice(0,8);
+ sync.textContent='Actualizar';sync.title='Consultar la última versión publicada sin salir';sync.onclick=()=>refresh(true);
+ bar.append(status,sync);
  const exit=document.createElement('button');exit.textContent='Salir';bar.append(exit);
  // Ask the sandbox whether it is safe to refresh. Never send it credentials.
  function viewIfReady(){
@@ -43,24 +46,31 @@ form.onsubmit=async e=>{
    frame.contentWindow.postMessage({type:'atlas:prepare'},'*',[port2]);
   });
  }
- async function refresh(){
+ async function refresh(manual=false){
   if(closed||checking||document.hidden)return;
   if(Date.now()>=expires)return closeSession();
-  checking=true;
+  checking=true;sync.disabled=true;
+  const notify=t=>{if(!closed)status.textContent=t};
+  if(manual===true)notify('Comprobando…');
   try{
-   if((await read('digest')).digest===current||closed||!await viewIfReady())return;
+   const latest=await read('digest');
+   if(closed)return;
+   if(latest.digest===current){if(manual===true)notify('Al día · '+current.slice(0,8));return}
+   if(!await viewIfReady())return notify('Cierra la edición para actualizar');
    const next=await verifiedBuild();
-   if(closed||next.digest===current||document.hidden)return;
+   if(closed||document.hidden)return;
+   if(next.digest===current)return notify('Al día · '+current.slice(0,8));
    const view=await viewIfReady();
-   if(closed||!view||document.hidden||Date.now()>=expires)return;
+   if(closed||document.hidden||Date.now()>=expires)return;
+   if(!view)return notify('Cierra la edición para actualizar');
    frame.addEventListener('load',()=>{
     if(!closed)frame.contentWindow.postMessage({type:'atlas:restore',view},'*');
    },{once:true});
    frame.srcdoc=next.html;
-   current=next.digest;
+   current=next.digest;notify('Actualizado · '+current.slice(0,8));
   }catch{
-   // Leave the verified view in place and retry on the next tick.
-  }finally{checking=false}
+   notify('Sin conexión o error · reintenta')
+  }finally{checking=false;sync.disabled=false}
  }
  const stop=()=>{closed=true;clearInterval(timer);clearTimeout(expiry);document.removeEventListener('visibilitychange',refresh);document.body.replaceChildren()};
  const closeSession=()=>{if(closed)return;stop();fetch(base+'/auth/v1/logout?scope=local',{method:'POST',headers,keepalive:true}).catch(()=>{});location.replace(location.pathname)};
