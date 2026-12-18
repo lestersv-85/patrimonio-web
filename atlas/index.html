@@ -1,17 +1,111 @@
 <!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-src 'self' blob:; connect-src https://bowuuimtsgeelgmhsdgu.supabase.co; base-uri 'none'; form-action 'none'"><title>Atlas · Acceso privado</title>
-<style>*{box-sizing:border-box}body{margin:0;background:#10273a;color:#142738;font:15px system-ui}main{display:grid;place-items:center;min-height:100dvh;padding:20px}form{background:white;width:min(100%,390px);padding:32px;border-radius:20px}h1{margin:0;letter-spacing:-1px}b{color:#078374}p{color:#526877;line-height:1.5}input,button{font:inherit;padding:13px;border-radius:9px;border:1px solid #c6d0d5;width:100%;margin:6px 0 18px}button{cursor:pointer;background:#076d62;color:white;border:none}button:disabled{opacity:.6}iframe{display:block;border:none;width:100%;height:calc(100dvh - 40px)}header{height:40px;color:white;display:flex;align-items:center;justify-content:space-between;padding:0 12px;font-size:12px}header{gap:6px}header span{flex:1;line-height:1.1}header button{margin:0;width:auto;padding:5px 10px}small{color:#973d30}</style>
-<main><form id="login"><h1><b>◩</b> Atlas</h1><p>Acceso privado a tu cartera con tu cuenta de Supabase.</p><label>Correo<input id="mail" type="email" autocomplete="username" required></label><label>Contraseña<input id="pass" type="password" autocomplete="current-password" required></label><label style="display:flex;align-items:center;gap:9px;font-size:13px;margin-bottom:16px;line-height:1.4"><input id="trusted" type="checkbox" style="width:auto;margin:0">Conservar sesión, vista y filtros al recargar esta pestaña hasta 30 min. Solo en un dispositivo privado.</label><button>Iniciar sesión</button><small role="alert"></small></form></main>
+<style>*{box-sizing:border-box}body{margin:0;background:#10273a;color:#142738;font:15px system-ui}main{display:grid;place-items:center;min-height:100dvh;padding:20px}form{background:white;width:min(100%,390px);padding:32px;border-radius:20px}h1{margin:0;letter-spacing:-1px}b{color:#078374}p{color:#526877;line-height:1.5}input,button,select{font:inherit;padding:13px;border-radius:9px;border:1px solid #c6d0d5;width:100%;margin:6px 0 18px}button{cursor:pointer;background:#076d62;color:white;border:none}button:disabled{opacity:.6}iframe{display:block;border:none;width:100%;height:calc(100dvh - 40px)}header{height:40px;color:white;display:flex;align-items:center;justify-content:space-between;padding:0 12px;font-size:12px}header{gap:6px}header span{flex:1;line-height:1.1}header button{margin:0;width:auto;padding:5px 10px}small{color:#973d30}select{background:white;color:inherit}input[type=checkbox]{accent-color:#076d62;flex-shrink:0;width:18px;height:18px;margin:0}#warning{font-size:13px;line-height:1.4;margin:10px 0 16px}#duration{margin-bottom:14px}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #169b88;outline-offset:2px}@media(max-width:440px){main{padding:12px}form{padding:22px}header{padding:0 7px;font-size:11px}}</style>
+<main><form id="login"><h1><b>◩</b> Atlas</h1><p>Acceso privado a tu cartera con tu cuenta de Supabase.</p><label>Correo<input id="mail" type="email" autocomplete="username" required></label><label>Contraseña<input id="pass" type="password" autocomplete="current-password" required></label><label>Duración de la sesión<select id="duration" aria-describedby="warning">
+<option value="30" selected>30 minutos</option><option value="720">12 horas</option>
+<option value="10080">7 días</option><option value="43200">30 días</option></select></label>
+<label style="display:flex;align-items:center;gap:9px;font-size:14px"><input id="trusted" type="checkbox"><span id="trustText"></span></label>
+<p id="warning"></p><button>Iniciar sesión</button><small role="alert"></small></form></main>
 <script>
 const base='https://bowuuimtsgeelgmhsdgu.supabase.co',apikey='sb_publishable_ay0-wCWuBp77QtE9-v2e7Q_KILYPJP7',form=document.querySelector('form');
 if(self!==top)form.remove();
-const tabKey='atlas.ephemeral.session.v1';
-function forget(){try{sessionStorage.removeItem(tabKey)}catch{}}
-function prior(){
- try{
-  const p=JSON.parse(sessionStorage.getItem(tabKey)||'null');
-  if(p&&Number.isSafeInteger(p.end)&&p.end>Date.now()&&p.end-Date.now()<=1800000&&typeof p.token==='string'&&p.token)return p;
- }catch{}
- forget();return null
+const minute=60000, durations=[30,720,10080,43200];
+const slot='atlas.session.v2', tabKey=slot+'.tab', viewKey=slot+'.view';
+const duration=form.querySelector('#duration'), trustedBox=form.querySelector('#trusted');
+const channel=typeof BroadcastChannel==='function'?new BroadcastChannel(slot):null;
+const supported=!!(self.indexedDB&&navigator.locks&&crypto.subtle&&channel);
+function describe(){
+ const long=duration.value!=='30';
+ trustedBox.required=long;
+ form.querySelector('#warning').textContent=long
+  ?'El acceso seguirá activo al cerrar y volver a abrir el navegador. Cualquiera que use este perfil podrá ver tu cartera hasta que salgas o venza el plazo.'
+  :'Sin marcar, el acceso termina al recargar o cerrar la pestaña.';
+ form.querySelector('#trustText').textContent=long?'Este dispositivo es privado. Recordar mi sesión.':'Conservar al recargar esta pestaña privada.';
+}
+duration.onchange=describe;
+if(!supported){
+ trustedBox.disabled=true;
+ for(const o of duration.options)if(o.value!=='30')o.disabled=true;
+}
+describe();
+function locked(fn){return navigator.locks.request(slot,{signal:AbortSignal.timeout(30000)},fn)}
+function store(mode,data){
+ return new Promise((resolve,reject)=>{
+  const req=indexedDB.open(slot,1);
+  req.onupgradeneeded=()=>req.result.createObjectStore('sessions');
+  req.onerror=req.onblocked=()=>reject(Error('storage'));
+  req.onsuccess=()=>{
+   const db=req.result;
+   try{
+    const tx=db.transaction('sessions',mode==='get'?'readonly':'readwrite');
+    const s=tx.objectStore('sessions');
+    const op=mode==='get'?s.get('active'):mode==='put'?s.put(data,'active'):s.delete('active');
+    tx.oncomplete=()=>resolve(op.result);tx.onabort=()=>reject(Error('storage'));
+   }catch(err){reject(err)}finally{db.close()}
+  }
+ })
+}
+// Same-origin code is trusted. The sandboxed portfolio never receives these credentials.
+async function save(p){
+ const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+ const iv=crypto.getRandomValues(new Uint8Array(12));
+ const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(JSON.stringify(p)));
+ await store('put',{key,iv,data})
+}
+async function load(){
+ const row=await store('get');if(!row)return null;
+ const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:row.iv},row.key,row.data);
+ const p=JSON.parse(new TextDecoder().decode(raw));
+ if(p.minutes===30||!durations.includes(p.minutes)||!Number.isSafeInteger(p.end)||p.end-p.start!==p.minutes*minute||
+    !Number.isSafeInteger(p.start)||!p.id||!p.token||!p.refresh||!Number.isFinite(p.until))throw Error('storage');
+ return p
+}
+function clearTab(){
+ try{sessionStorage.removeItem('atlas.ephemeral.session.v1');sessionStorage.removeItem(tabKey);sessionStorage.removeItem(viewKey)}catch{}
+}
+function revoke(p){
+ if(!p?.token)return;
+ return fetch(base+'/auth/v1/logout?scope=local',{method:'POST',redirect:'error',cache:'no-store',
+  headers:{apikey,Authorization:'Bearer '+p.token},keepalive:true,signal:AbortSignal.timeout(8000)}).catch(()=>{})
+}
+async function discard(p){
+ await store('delete');channel.postMessage({out:p.id});await revoke(p)
+}
+async function prior(){
+ if(!supported)return null;
+ return locked(async()=>{
+  const p=await load();
+  if(!p){
+   let tab;
+   try{tab=JSON.parse(sessionStorage.getItem(tabKey))}catch{}
+   if(tab?.minutes===30&&tab.id&&tab.token&&Number.isSafeInteger(tab.end)&&tab.end-tab.start===30*minute&&
+      tab.start<=Date.now()&&tab.end>Date.now()&&Number.isFinite(tab.until)&&tab.until>Date.now())return tab;
+   clearTab();return null
+  }
+  if(Date.now()>=p.end){await discard(p);clearTab();return null}
+
+  return p
+ })
+}
+const expired=new Error('expired');
+async function issue(grant,body){
+ const r=await fetch(base+'/auth/v1/token?grant_type='+grant,{method:'POST',redirect:'error',cache:'no-store',
+  signal:AbortSignal.timeout(14000),headers:{apikey,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ if(!r.ok){
+  if(grant==='refresh_token'&&[400,401,403].includes(r.status))throw expired;
+  throw Error('auth')
+ }
+ const a=await r.json(), until=a.expires_at?Number(a.expires_at)*1000:Date.now()+Number(a.expires_in)*1000;
+ if(!a.access_token||!a.refresh_token||!Number.isFinite(until)||until<=Date.now())throw Error('auth');
+ return {token:a.access_token,refresh:a.refresh_token,until}
+}
+function saveTab(p){
+ // The short mode never writes a renewal credential to disk.
+ const {id,token,start,end,minutes,until}=p;
+ sessionStorage.setItem(tabKey,JSON.stringify({id,token,start,end,minutes,until}))
+}
+function remaining(end){
+ const mins=Math.max(1,Math.ceil((end-Date.now())/minute));
+ return mins>1440?Math.ceil(mins/1440)+' días':mins>60?Math.ceil(mins/60)+' h':mins+' min'
 }
 function safeView(v){
  if(!Number.isInteger(v?.tab)||v.tab<0||v.tab>16||!Number.isInteger(v.mask)||v.mask<0||v.mask>63||![12,36,60,999].includes(v.months))return;
@@ -23,18 +117,88 @@ function safeView(v){
  return out
 }
 async function enter(e,previous=null){
- e.preventDefault();let b=form.querySelector('button'),msg=form.querySelector('small');b.disabled=true;msg.textContent='Comprobando acceso…';
- try{
- let access_token=previous?.token;
- if(!access_token){
- let r=await fetch(base+'/auth/v1/token?grant_type=password',{method:'POST',redirect:'error',headers:{apikey,'Content-Type':'application/json'},body:JSON.stringify({email:form.querySelector('#mail').value.trim(),password:form.querySelector('#pass').value})});
- form.querySelector('#pass').value='';if(!r.ok)throw Error();
- access_token=(await r.json()).access_token;if(!access_token)throw Error();
+ e.preventDefault();
+ const b=form.querySelector('button'),msg=form.querySelector('small'),pass=form.querySelector('#pass');
+ const trusted=!!previous||trustedBox.checked;
+ const minutes=previous?.minutes||Number(duration.value),persistent=minutes!==30;
+ if(!durations.includes(minutes)||(minutes!==30&&!trusted)||(trusted&&!supported))return;
+ b.disabled=true;duration.disabled=true;trustedBox.disabled=true;msg.textContent='Comprobando acceso…';
+ let session=previous,closed=false,stop=()=>{},pending;
+ const abort=new AbortController();
+ function stopLocal(){
+  if(closed)return;
+  closed=true;abort.abort();stop();clearTab();
+  document.body.replaceChildren();location.replace(location.pathname)
  }
- const headers={apikey,Authorization:'Bearer '+access_token};
+ function closeSession(){
+  if(closed)return;
+  if(persistent){
+   const id=session.id;
+   closed=true;abort.abort();stop();clearTab();document.body.replaceChildren();
+   locked(async()=>{
+    const p=await load();if(p?.id===id)await discard(p)
+   }).then(()=>location.replace(location.pathname)).catch(()=>storageFailure());
+  }else{channel?.postMessage({out:session.id});revoke(session);stopLocal()}
+ }
+ async function rotate(p,forceToken){
+  if(closed||!p||p.id!==session.id||Date.now()>=p.end)throw expired;
+  if(!p.refresh&&(p.until<=Date.now()||p.token===forceToken))throw expired;
+  if(p.refresh&&((p.until-Date.now()<=90000&&p.until<p.end)||p.token===forceToken)){
+   const creds=await issue('refresh_token',{refresh_token:p.refresh});
+   p={...p,...creds};
+   if(Date.now()>=p.end){revoke(p);throw expired}
+   if(persistent)await save(p);else if(trusted)saveTab(p)
+  }
+  return p
+ }
+ // Single-flight within a page and across tabs. Always re-read the most recent rotation under the lock.
+ async function authorize(forceToken){
+  if(closed||Date.now()>=session.end)throw expired;
+  if(!pending){
+   pending=(persistent?locked(async()=>rotate(await load(),forceToken)):rotate(session,forceToken))
+    .then(p=>{session=p;return p.token}).finally(()=>{pending=null});
+  }
+  return pending
+ }
+ async function request(url,opts){
+  try{
+   for(let i=0,token;i<2;i++){
+    token=await authorize(token);
+    if(closed||Date.now()>=session.end)throw expired;
+    const {timeout=20000,...options}=opts;
+    const deadline=AbortSignal.timeout(timeout);
+    const signal=AbortSignal.any?AbortSignal.any([abort.signal,deadline]):deadline;
+    const res=await fetch(url,{...options,headers:{...opts.headers,apikey,Authorization:'Bearer '+token},
+     signal,cache:'no-store',redirect:'error'});
+    if(res.status!==401)return res;
+   }
+   throw expired
+  }catch(err){
+   if(err===expired&&!closed)closeSession();
+   throw err
+  }
+ }
+ try{
+ if(!previous){
+  const auth=issue('password',{email:form.querySelector('#mail').value.trim(),password:pass.value});
+  pass.value='';
+  const keys=await auth,start=Date.now();
+  session={...keys,id:crypto.randomUUID(),start,minutes,end:start+minutes*minute};
+  clearTab();
+  if(trusted){
+   if(!persistent)saveTab(session);
+   else await locked(async()=>{
+    const old=await load();
+    await save(session);
+    if(old){channel.postMessage({out:old.id});revoke(old)}
+   })
+  }
+ }
+ const expires=session.end;
+ if(trusted)channel.addEventListener('message',e=>{if(e.data?.out===session.id)stopLocal()},{signal:abort.signal});
  const builds=base+'/rest/v1/atlas_private_builds?select=';
  const read=async fields=>{
-  const res=await fetch(builds+fields,{headers,cache:'no-store',redirect:'error'});
+  const res=await request(builds+fields,{timeout:45000});
   if(!res.ok)throw Error();
   const rows=await res.json();
   if(rows.length!==1||!rows[0].digest)throw Error();
@@ -42,7 +206,7 @@ async function enter(e,previous=null){
  };
  const endpoint=base+'/rest/v1/';
  async function one(path){
-  const res=await fetch(endpoint+path,{headers,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
+  const res=await request(endpoint+path,{timeout:15000});
   if(!res.ok)throw Error('No disponible');
   const rows=await res.json();if(!Array.isArray(rows)||rows.length>1)throw Error('Respuesta inválida');
   return rows[0]
@@ -75,14 +239,13 @@ async function enter(e,previous=null){
  }
  const initial=await verifiedBuild();
  const frame=document.createElement('iframe');frame.sandbox='allow-scripts allow-downloads allow-modals';frame.title='Cartera privada';frame.srcdoc=initial.html;
- let current=initial.digest,stamp=initial.stamp,checking=false,closed=false;
- const expires=previous?.end||Date.now()+1800000;
- if(expires<=Date.now())throw Error();
- let trusted=!!previous||!!form.querySelector('#trusted')?.checked;
- let resume=safeView(previous?.view);
+ let current=initial.digest,stamp=initial.stamp,checking=false;
+ let resume;
+ if(previous)try{
+  const v=JSON.parse(sessionStorage.getItem(viewKey));if(v?.id===session.id)resume=safeView(v.view)
+ }catch{}
  function persist(view){
-  try{sessionStorage.setItem(tabKey,JSON.stringify({token:access_token,end:expires,view}))}
-  catch{trusted=false;forget()}
+  try{sessionStorage.setItem(viewKey,JSON.stringify({id:session.id,view}))}catch{}
  }
  function receiveView(e){
   if(!trusted||closed||e.source!==frame.contentWindow||e.origin!=='null'||e.data?.type!=='atlas:selection')return;
@@ -101,7 +264,7 @@ async function enter(e,previous=null){
   frame.addEventListener('load',enableView)
  }
  const bar=document.createElement('header');const status=document.createElement('span'),sync=document.createElement('button');
- status.setAttribute('role','status');status.textContent='Versión '+current.slice(0,8)+' · '+Math.ceil((expires-Date.now())/60000)+' min';
+ status.setAttribute('role','status');status.textContent='Versión '+current.slice(0,8)+' · '+remaining(expires);
  sync.textContent='Actualizar';sync.title='Consultar la última versión publicada sin salir';sync.onclick=()=>refresh(true);
  bar.append(status,sync);
  let polling=false,lastCheck=0;
@@ -136,7 +299,7 @@ async function enter(e,previous=null){
     const body={revision:m.rev+1,data:m.data,change_id:m.id};
     if(m.rev===0)body.section=section;else body.updated_at=new Date().toISOString();
     const url=recordURL+(m.rev?'?section=eq.'+section+'&revision=eq.'+m.rev:'');
-    const res=await fetch(url,{method:m.rev?'PATCH':'POST',headers:{...headers,'Content-Type':'application/json',Prefer:'return=representation'},body:JSON.stringify(body),signal:AbortSignal.timeout(10000),redirect:'error',cache:'no-store'});
+    const res=await request(url,{method:m.rev?'PATCH':'POST',headers:{'Content-Type':'application/json',Prefer:'return=representation'},body:JSON.stringify(body),timeout:10000});
     if(!res.ok&&res.status!==409)throw Error();
     item=(await readRecord(section));
     if(!item||item.change_id!==m.id||item.revision!==m.rev+1)return send({error:'conflict'});
@@ -169,7 +332,7 @@ async function enter(e,previous=null){
    const rev=await release(latest.digest);
    if(closed)return;
    if((rev?.digest||latest.digest)===current){
-    notify('Versión '+current.slice(0,8)+' · '+Math.max(0,Math.ceil((expires-Date.now())/60000))+' min');
+    notify('Versión '+current.slice(0,8)+' · '+remaining(expires));
     await notifyFeed(manual===true);return
    }
    if(!await viewIfReady())return notify('Cierra la edición para actualizar');
@@ -188,14 +351,65 @@ async function enter(e,previous=null){
    notify('No se pudo consultar la versión');if(!closed)frame.contentWindow.postMessage({type:'atlas:feed',stamp,error:true},'*')
   }finally{checking=false;sync.disabled=false}
  }
- const stop=()=>{closed=true;window.removeEventListener('message',bridge);window.removeEventListener('message',receiveView);frame.removeEventListener('load',enableView);clearInterval(timer);clearTimeout(expiry);document.removeEventListener('visibilitychange',refresh);document.body.replaceChildren()};
- const closeSession=()=>{if(closed)return;forget();stop();fetch(base+'/auth/v1/logout?scope=local',{method:'POST',headers,keepalive:true}).catch(()=>{});location.replace(location.pathname)};
- const timer=setInterval(refresh,30000),expiry=setTimeout(closeSession,Math.max(1,expires-Date.now()));
+ let expiry,timer;
+ function guard(){
+  if(closed)return;
+  clearTimeout(expiry);
+  const left=expires-Date.now();
+  if(left<=0)return closeSession();
+  expiry=setTimeout(guard,Math.min(left,86400000));
+ }
+ function wake(){
+  guard();
+  if(!closed&&!document.hidden)refresh()
+ }
+ stop=()=>{window.removeEventListener('message',bridge);window.removeEventListener('message',receiveView);
+  frame.removeEventListener('load',enableView);clearInterval(timer);clearTimeout(expiry);
+  document.removeEventListener('visibilitychange',wake);window.removeEventListener('focus',wake);document.body.replaceChildren()};
+ if(closed||Date.now()>=expires)return closeSession();
+ timer=setInterval(refresh,30000);guard();
  exit.onclick=closeSession;document.body.replaceChildren(bar,frame);
- document.addEventListener('visibilitychange',refresh);
- window.addEventListener('pagehide',stop);window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
- }catch{forget();msg.textContent=previous?'Vuelve a identificarte para continuar.':'No se pudo abrir Atlas. Comprueba tu cuenta, contraseña y conexión.';b.disabled=false}
+ document.addEventListener('visibilitychange',wake);
+ window.addEventListener('focus',wake);
+ window.addEventListener('pagehide',()=>{closed=true;abort.abort();stop()});
+ window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+ }catch(err){
+  if(closed)return;
+  if(err===expired)return closeSession();
+  abort.abort();stop();
+  if(session&&!previous){
+   revoke(session);
+   if(persistent)try{await locked(async()=>{if((await load())?.id===session.id)await store('delete')})}catch{return storageFailure()}
+   clearTab()
+  }
+  if(previous)return retryScreen();
+  msg.textContent='No se pudo abrir Atlas. Comprueba tu cuenta, conexión y permisos de almacenamiento.';
+  b.disabled=false;duration.disabled=false;trustedBox.disabled=!supported;
+ }
 }
-form.onsubmit=e=>enter(e);
-if(self===top){const previous=prior();if(previous)enter({preventDefault(){}},previous)}
+function storageFailure(){
+ document.body.innerHTML='<main><section style="color:white">No se pudo verificar el borrado de la sesión. Borra los datos de este sitio en tu navegador antes de dejar el equipo.</section></main>'
+}
+function retryScreen(){
+ form.innerHTML='<h1>Atlas</h1><p>No se pudo recuperar la sesión guardada. Comprueba la conexión o vuelve a identificarte.</p><button type="button">Reintentar</button><button type="button">Olvidar sesión</button>';
+ const [retry,reset]=form.querySelectorAll('button');
+ retry.onclick=()=>location.reload();
+ reset.onclick=async()=>{
+  try{
+   await locked(async()=>{let p;try{p=await load()}catch{}
+    if(p)await discard(p);else await store('delete')});
+   clearTab();location.replace(location.pathname)
+  }catch{storageFailure()}
+ }
+}
+async function start(){
+ const b=form.querySelector('button');b.disabled=true;
+ try{
+  const previous=await prior();
+  if(previous)return enter({preventDefault(){}},previous);
+  duration.value='30';trustedBox.checked=false;describe();
+  form.onsubmit=e=>enter(e);b.disabled=false;
+ }catch{retryScreen()}
+}
+if(self===top)start();
 </script></html>
