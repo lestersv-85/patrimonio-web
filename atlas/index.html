@@ -1,15 +1,36 @@
 <!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-src 'self' blob:; connect-src https://bowuuimtsgeelgmhsdgu.supabase.co; base-uri 'none'; form-action 'none'"><title>Atlas · Acceso privado</title>
 <style>*{box-sizing:border-box}body{margin:0;background:#10273a;color:#142738;font:15px system-ui}main{display:grid;place-items:center;min-height:100dvh;padding:20px}form{background:white;width:min(100%,390px);padding:32px;border-radius:20px}h1{margin:0;letter-spacing:-1px}b{color:#078374}p{color:#526877;line-height:1.5}input,button{font:inherit;padding:13px;border-radius:9px;border:1px solid #c6d0d5;width:100%;margin:6px 0 18px}button{cursor:pointer;background:#076d62;color:white;border:none}button:disabled{opacity:.6}iframe{display:block;border:none;width:100%;height:calc(100dvh - 40px)}header{height:40px;color:white;display:flex;align-items:center;justify-content:space-between;padding:0 12px;font-size:12px}header{gap:6px}header span{flex:1;line-height:1.1}header button{margin:0;width:auto;padding:5px 10px}small{color:#973d30}</style>
-<main><form id="login"><h1><b>◩</b> Atlas</h1><p>Acceso privado a tu cartera con tu cuenta de Supabase.</p><label>Correo<input id="mail" type="email" autocomplete="username" required></label><label>Contraseña<input id="pass" type="password" autocomplete="current-password" required></label><button>Iniciar sesión</button><small role="alert"></small></form></main>
+<main><form id="login"><h1><b>◩</b> Atlas</h1><p>Acceso privado a tu cartera con tu cuenta de Supabase.</p><label>Correo<input id="mail" type="email" autocomplete="username" required></label><label>Contraseña<input id="pass" type="password" autocomplete="current-password" required></label><label style="display:flex;align-items:center;gap:9px;font-size:13px;margin-bottom:16px;line-height:1.4"><input id="trusted" type="checkbox" style="width:auto;margin:0">Conservar sesión, vista y filtros al recargar esta pestaña hasta 30 min. Solo en un dispositivo privado.</label><button>Iniciar sesión</button><small role="alert"></small></form></main>
 <script>
 const base='https://bowuuimtsgeelgmhsdgu.supabase.co',apikey='sb_publishable_ay0-wCWuBp77QtE9-v2e7Q_KILYPJP7',form=document.querySelector('form');
 if(self!==top)form.remove();
-form.onsubmit=async e=>{
+const tabKey='atlas.ephemeral.session.v1';
+function forget(){try{sessionStorage.removeItem(tabKey)}catch{}}
+function prior(){
+ try{
+  const p=JSON.parse(sessionStorage.getItem(tabKey)||'null');
+  if(p&&Number.isSafeInteger(p.end)&&p.end>Date.now()&&p.end-Date.now()<=1800000&&typeof p.token==='string'&&p.token)return p;
+ }catch{}
+ forget();return null
+}
+function safeView(v){
+ if(!Number.isInteger(v?.tab)||v.tab<0||v.tab>16||!Number.isInteger(v.mask)||v.mask<0||v.mask>63||![12,36,60,999].includes(v.months))return;
+ const out={tab:v.tab,mask:v.mask,months:v.months};
+ for(const key of ['includeCash','live','withCash','plus'])if(typeof v[key]==='boolean')out[key]=v[key];
+ if([0,1,2].includes(v.comparison))out.comparison=v.comparison;
+ if(['TWR mensual','TWR anual','RoR mensual','MWR anual'].includes(v.mode))out.mode=v.mode;
+ if(['Periodo','Acumulado','CAGR'].includes(v.metric))out.metric=v.metric;
+ return out
+}
+async function enter(e,previous=null){
  e.preventDefault();let b=form.querySelector('button'),msg=form.querySelector('small');b.disabled=true;msg.textContent='Comprobando acceso…';
  try{
+ let access_token=previous?.token;
+ if(!access_token){
  let r=await fetch(base+'/auth/v1/token?grant_type=password',{method:'POST',redirect:'error',headers:{apikey,'Content-Type':'application/json'},body:JSON.stringify({email:form.querySelector('#mail').value.trim(),password:form.querySelector('#pass').value})});
  form.querySelector('#pass').value='';if(!r.ok)throw Error();
- let {access_token}=await r.json();if(!access_token)throw Error();
+ access_token=(await r.json()).access_token;if(!access_token)throw Error();
+ }
  const headers={apikey,Authorization:'Bearer '+access_token};
  const builds=base+'/rest/v1/atlas_private_builds?select=';
  const read=async fields=>{
@@ -55,9 +76,32 @@ form.onsubmit=async e=>{
  const initial=await verifiedBuild();
  const frame=document.createElement('iframe');frame.sandbox='allow-scripts allow-downloads allow-modals';frame.title='Cartera privada';frame.srcdoc=initial.html;
  let current=initial.digest,stamp=initial.stamp,checking=false,closed=false;
- const expires=Date.now()+1800000;
+ const expires=previous?.end||Date.now()+1800000;
+ if(expires<=Date.now())throw Error();
+ let trusted=!!previous||!!form.querySelector('#trusted')?.checked;
+ let resume=safeView(previous?.view);
+ function persist(view){
+  try{sessionStorage.setItem(tabKey,JSON.stringify({token:access_token,end:expires,view}))}
+  catch{trusted=false;forget()}
+ }
+ function receiveView(e){
+  if(!trusted||closed||e.source!==frame.contentWindow||e.origin!=='null'||e.data?.type!=='atlas:selection')return;
+  if(Date.now()>=expires)return closeSession();
+  const view=safeView(e.data.view);
+  if(view)persist(view)
+ }
+ function enableView(){
+  if(!trusted||closed||Date.now()>=expires)return;
+  frame.contentWindow.postMessage({type:'atlas:selection-enable',view:resume},'*');
+  resume=undefined
+ }
+ if(trusted)persist(resume);
+ if(trusted){
+  window.addEventListener('message',receiveView);
+  frame.addEventListener('load',enableView)
+ }
  const bar=document.createElement('header');const status=document.createElement('span'),sync=document.createElement('button');
- status.setAttribute('role','status');status.textContent='Sesión de 30 min · '+current.slice(0,8);
+ status.setAttribute('role','status');status.textContent='Versión '+current.slice(0,8)+' · '+Math.ceil((expires-Date.now())/60000)+' min';
  sync.textContent='Actualizar';sync.title='Consultar la última versión publicada sin salir';sync.onclick=()=>refresh(true);
  bar.append(status,sync);
  let polling=false,lastCheck=0;
@@ -74,6 +118,34 @@ form.onsubmit=async e=>{
    }finally{polling=false;if(!closed&&atStart!==current)notifyFeed(true)}
  };
  frame.addEventListener('load',()=>notifyFeed(true));
+ const recordURL=endpoint+'atlas_workspace_v1';
+ const allowedSections=new Set(['journal','watch','settings']);
+ const readRecord=async section=>one('atlas_workspace_v1?select=section,revision,data,change_id&section=eq.'+section);
+ async function bridge(e){
+  if(closed||e.source!==frame.contentWindow||e.origin!=='null'||e.data?.type!=='atlas:workspace')return;
+  const port=e.ports?.[0],m=e.data;if(!port||!allowedSections.has(m.section))return;
+  const send=x=>{if(!closed)port.postMessage(x);port.close()};
+  if(Date.now()>=expires){send({error:'expired'});return closeSession()}
+  const section=m.section;
+  try{
+   let item;
+   if(m.op==='read'){
+    item=(await readRecord(section))||{revision:0,data:[]}
+   }else if(m.op==='write'){
+    if(!Number.isSafeInteger(m.rev)||m.rev<0||!Array.isArray(m.data)||m.data.length>2500||!/^[-a-f0-9]{36}$/.test(m.id))throw Error();
+    const body={revision:m.rev+1,data:m.data,change_id:m.id};
+    if(m.rev===0)body.section=section;else body.updated_at=new Date().toISOString();
+    const url=recordURL+(m.rev?'?section=eq.'+section+'&revision=eq.'+m.rev:'');
+    const res=await fetch(url,{method:m.rev?'PATCH':'POST',headers:{...headers,'Content-Type':'application/json',Prefer:'return=representation'},body:JSON.stringify(body),signal:AbortSignal.timeout(10000),redirect:'error',cache:'no-store'});
+    if(!res.ok&&res.status!==409)throw Error();
+    item=(await readRecord(section));
+    if(!item||item.change_id!==m.id||item.revision!==m.rev+1)return send({error:'conflict'});
+   }else return;
+   send({rev:item.revision,data:item.data})
+  }catch{send({error:'offline'})}
+ }
+ window.addEventListener('message',bridge);
+
  const exit=document.createElement('button');exit.textContent='Salir';bar.append(exit);
  // Ask the sandbox whether it is safe to refresh. Never send it credentials.
  function viewIfReady(){
@@ -116,12 +188,14 @@ form.onsubmit=async e=>{
    notify('No se pudo consultar la versión');if(!closed)frame.contentWindow.postMessage({type:'atlas:feed',stamp,error:true},'*')
   }finally{checking=false;sync.disabled=false}
  }
- const stop=()=>{closed=true;clearInterval(timer);clearTimeout(expiry);document.removeEventListener('visibilitychange',refresh);document.body.replaceChildren()};
- const closeSession=()=>{if(closed)return;stop();fetch(base+'/auth/v1/logout?scope=local',{method:'POST',headers,keepalive:true}).catch(()=>{});location.replace(location.pathname)};
- const timer=setInterval(refresh,30000),expiry=setTimeout(closeSession,1800000);
+ const stop=()=>{closed=true;window.removeEventListener('message',bridge);window.removeEventListener('message',receiveView);frame.removeEventListener('load',enableView);clearInterval(timer);clearTimeout(expiry);document.removeEventListener('visibilitychange',refresh);document.body.replaceChildren()};
+ const closeSession=()=>{if(closed)return;forget();stop();fetch(base+'/auth/v1/logout?scope=local',{method:'POST',headers,keepalive:true}).catch(()=>{});location.replace(location.pathname)};
+ const timer=setInterval(refresh,30000),expiry=setTimeout(closeSession,Math.max(1,expires-Date.now()));
  exit.onclick=closeSession;document.body.replaceChildren(bar,frame);
  document.addEventListener('visibilitychange',refresh);
  window.addEventListener('pagehide',stop);window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
- }catch{msg.textContent='No se pudo abrir Atlas. Comprueba tu cuenta, contraseña y conexión.';b.disabled=false}
-};
+ }catch{forget();msg.textContent=previous?'Vuelve a identificarte para continuar.':'No se pudo abrir Atlas. Comprueba tu cuenta, contraseña y conexión.';b.disabled=false}
+}
+form.onsubmit=e=>enter(e);
+if(self===top){const previous=prior();if(previous)enter({preventDefault(){}},previous)}
 </script></html>
