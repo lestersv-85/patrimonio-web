@@ -19,22 +19,61 @@ form.onsubmit=async e=>{
   if(rows.length!==1||!rows[0].digest)throw Error();
   return rows[0];
  };
+ const endpoint=base+'/rest/v1/';
+ async function one(path){
+  const res=await fetch(endpoint+path,{headers,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
+  if(!res.ok)throw Error('No disponible');
+  const rows=await res.json();if(!Array.isArray(rows)||rows.length>1)throw Error('Respuesta inválida');
+  return rows[0]
+ }
+ async function release(id,full=false){
+  if(!/^[0-9a-f]{64}$/.test(id))throw Error();
+  return one('atlas_ui_releases?source_digest=eq.'+id+'&order=revision.desc&limit=1&select=revision,digest,published_at'+(full?',delta':''))
+ }
+ async function assemble(html,rev){
+  if(!rev)return html;
+  let i=0,out='';
+  for(const [a,b,str] of rev.delta){
+   if(!Number.isSafeInteger(a)||!Number.isSafeInteger(b)||a<i||b<a||b>html.length||typeof str!=='string')throw Error();
+   out+=html.slice(i,a)+str;i=b;
+  }
+  out+=html.slice(i);
+  const sum=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(out))),x=>x.toString(16).padStart(2,'0')).join('');
+  if(sum!==rev.digest)throw Error('Verificación fallida');
+  return out
+ }
  async function verifiedBuild(){
-  const row=await read('payload,digest');
+  const row=await read('payload,digest,published_at');
   const bytes=Uint8Array.from(atob(row.payload),c=>c.charCodeAt(0));
   const buf=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buf)),x=>x.toString(16).padStart(2,'0')).join('');
   if(hash!==row.digest)throw Error();
-  return {digest:hash,html:new TextDecoder().decode(buf)};
+  const rev=await release(hash,true);
+  const html=await assemble(new TextDecoder().decode(buf),rev);
+  return {digest:rev?.digest||hash,html,stamp:{base:row.published_at,ui:rev?.published_at||row.published_at,rev:rev?.revision||0}};
  }
  const initial=await verifiedBuild();
  const frame=document.createElement('iframe');frame.sandbox='allow-scripts allow-downloads allow-modals';frame.title='Cartera privada';frame.srcdoc=initial.html;
- let current=initial.digest,checking=false,closed=false;
+ let current=initial.digest,stamp=initial.stamp,checking=false,closed=false;
  const expires=Date.now()+1800000;
  const bar=document.createElement('header');const status=document.createElement('span'),sync=document.createElement('button');
  status.setAttribute('role','status');status.textContent='Sesión de 30 min · '+current.slice(0,8);
  sync.textContent='Actualizar';sync.title='Consultar la última versión publicada sin salir';sync.onclick=()=>refresh(true);
  bar.append(status,sync);
+ let polling=false,lastCheck=0;
+ const notifyFeed=async(force=false)=>{
+   if(closed||document.hidden||polling||(!force&&Date.now()-lastCheck<300000))return;
+   polling=true;lastCheck=Date.now();
+   const atStart=current;
+   try{
+    const data=await one('atlas_feed_v1?select=*');
+    if(!data?.checked_at||!Array.isArray(data.marks))throw Error();
+    if(!closed&&atStart===current)frame.contentWindow.postMessage({type:'atlas:feed',stamp,data},'*');
+   }catch{
+    if(!closed&&atStart===current)frame.contentWindow.postMessage({type:'atlas:feed',stamp,error:true},'*');
+   }finally{polling=false;if(!closed&&atStart!==current)notifyFeed(true)}
+ };
+ frame.addEventListener('load',()=>notifyFeed(true));
  const exit=document.createElement('button');exit.textContent='Salir';bar.append(exit);
  // Ask the sandbox whether it is safe to refresh. Never send it credentials.
  function viewIfReady(){
@@ -55,11 +94,16 @@ form.onsubmit=async e=>{
   try{
    const latest=await read('digest');
    if(closed)return;
-   if(latest.digest===current){if(manual===true)notify('Al día · '+current.slice(0,8));return}
+   const rev=await release(latest.digest);
+   if(closed)return;
+   if((rev?.digest||latest.digest)===current){
+    notify('Versión '+current.slice(0,8)+' · '+Math.max(0,Math.ceil((expires-Date.now())/60000))+' min');
+    await notifyFeed(manual===true);return
+   }
    if(!await viewIfReady())return notify('Cierra la edición para actualizar');
    const next=await verifiedBuild();
    if(closed||document.hidden)return;
-   if(next.digest===current)return notify('Al día · '+current.slice(0,8));
+   if(next.digest===current)return notify('Versión · '+current.slice(0,8));
    const view=await viewIfReady();
    if(closed||document.hidden||Date.now()>=expires)return;
    if(!view)return notify('Cierra la edición para actualizar');
@@ -67,9 +111,9 @@ form.onsubmit=async e=>{
     if(!closed)frame.contentWindow.postMessage({type:'atlas:restore',view},'*');
    },{once:true});
    frame.srcdoc=next.html;
-   current=next.digest;notify('Actualizado · '+current.slice(0,8));
+   current=next.digest;stamp=next.stamp;notify('Actualizado · '+current.slice(0,8));
   }catch{
-   notify('Sin conexión o error · reintenta')
+   notify('No se pudo consultar la versión');if(!closed)frame.contentWindow.postMessage({type:'atlas:feed',stamp,error:true},'*')
   }finally{checking=false;sync.disabled=false}
  }
  const stop=()=>{closed=true;clearInterval(timer);clearTimeout(expiry);document.removeEventListener('visibilitychange',refresh);document.body.replaceChildren()};
